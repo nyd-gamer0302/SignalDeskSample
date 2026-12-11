@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>SignalDesk</AssemblyName>
+    <RootNamespace>SignalDesk</RootNamespace>
+    <Product>SignalDesk Sample</Product>
+    <!-- DevExpress 위성 리소스(다국어 dll)는 쓰지 않는다 -->
+    <SatelliteResourceLanguages>ko</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- DevExpress WPF 는 상용 라이브러리다. 빌드하려면 DevExpress 라이선스와 NuGet 소스가 필요하다(README 참조). -->
+    <PackageReference Include="DevExpress.Wpf.Core" Version="25.2.3" />
+    <PackageReference Include="DevExpress.Wpf.Grid" Version="25.2.3" />
+    <PackageReference Include="DevExpress.Wpf.Grid.Printing" Version="25.2.3" />
+    <PackageReference Include="DevExpress.Wpf.ThemesLW" Version="25.2.3" />
+  </ItemGroup>
+
+</Project>

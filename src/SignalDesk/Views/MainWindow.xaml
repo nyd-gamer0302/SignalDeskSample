@@ -1,0 +1,172 @@
+<w:WindowBase x:Class="SignalDesk.Views.MainWindow"
+              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+              xmlns:w="clr-namespace:SignalDesk.Windowing"
+              xmlns:c="clr-namespace:SignalDesk.Controls"
+              xmlns:m="clr-namespace:SignalDesk.Map"
+              Title="SignalDesk Sample" Width="1440" Height="880" MinWidth="1100" MinHeight="680"
+              WindowStartupLocation="CenterScreen">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="32"/>
+            <RowDefinition Height="56"/>
+            <RowDefinition Height="62"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="34"/>
+        </Grid.RowDefinitions>
+
+        <!-- 제목 줄 -->
+        <DockPanel Grid.Row="0" Background="{DynamicResource Bg.Window}">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button Style="{StaticResource Btn.Caption}" Content="—" Click="OnMinimizeClick"/>
+                <Button Style="{StaticResource Btn.Caption}" Content="▢" Click="OnMaximizeClick"/>
+                <Button Style="{StaticResource Btn.Caption}" Content="✕" Click="OnCloseClick"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                <Border Width="16" Height="16" CornerRadius="3" Background="{DynamicResource Action.Primary}"/>
+                <TextBlock Text="SignalDesk 샘플 — 가상 도시 교통신호제어" Style="{StaticResource Text.Base}" FontSize="13" Margin="8,0,0,0" Foreground="{DynamicResource Text.Secondary}"/>
+            </StackPanel>
+        </DockPanel>
+
+        <!-- 1차 메뉴 + 연결 상태 -->
+        <DockPanel Grid.Row="1" Background="{DynamicResource Bg.Window}" Margin="12,0,12,0">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <Border Style="{StaticResource ConnPill}">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse x:Name="ServerDot" Width="8" Height="8" Fill="{DynamicResource State.Ok}"/>
+                        <TextBlock x:Name="ServerText" Text="서버 정상" Style="{StaticResource Text.Base}" FontSize="13" Margin="6,0,14,0"/>
+                        <Border Width="1" Height="14" Background="{DynamicResource Border.Default}" Margin="0,0,14,0"/>
+                        <Ellipse Width="8" Height="8" Fill="{DynamicResource State.Ok}"/>
+                        <TextBlock Text="Redis(모의) 연결" Style="{StaticResource Text.Base}" FontSize="13" Margin="6,0,0,0"/>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <RadioButton x:Name="TabIt" Style="{StaticResource TopMenu}" GroupName="top" IsChecked="True" Checked="OnPrimaryTab">
+                    <StackPanel Orientation="Horizontal"><TextBlock Text="✛" Foreground="{DynamicResource Action.Indicator}" Margin="0,0,8,0"/><TextBlock Text="교차로"/></StackPanel>
+                </RadioButton>
+                <RadioButton x:Name="TabLog" Style="{StaticResource TopMenu}" GroupName="top" Checked="OnPrimaryTab" AutomationProperties.Name="로그">
+                    <StackPanel Orientation="Horizontal"><TextBlock Text="▤" Foreground="#8FA7C9" Margin="0,0,8,0"/><TextBlock Text="로그"/></StackPanel>
+                </RadioButton>
+                <RadioButton x:Name="TabSet" Style="{StaticResource TopMenu}" GroupName="top" Checked="OnPrimaryTab">
+                    <StackPanel Orientation="Horizontal"><TextBlock Text="✲" Foreground="#4CC3A5" Margin="0,0,8,0"/><TextBlock Text="환경설정"/></StackPanel>
+                </RadioButton>
+            </StackPanel>
+        </DockPanel>
+
+        <!-- 2차 메뉴 -->
+        <Border Grid.Row="2" Background="{DynamicResource Bg.Surface}" BorderThickness="0,1,0,1" BorderBrush="{DynamicResource Border.Divider}" Padding="12,0">
+            <Grid VerticalAlignment="Center">
+                <StackPanel x:Name="SubIt" Orientation="Horizontal">
+                    <Button Style="{StaticResource SubMenu}" Click="OnOpenMonitor" AutomationProperties.Name="교차로 운영 감시">
+                        <StackPanel Orientation="Horizontal"><TextBlock Text="◉" FontSize="22" Margin="0,0,8,0" Foreground="{DynamicResource Icon.Primary}" VerticalAlignment="Center"/><TextBlock Text="교차로&#10;운영 감시" LineHeight="16" VerticalAlignment="Center"/></StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource SubMenu}" Click="OnOpenPlan" AutomationProperties.Name="신호 계획 편집">
+                        <StackPanel Orientation="Horizontal"><TextBlock Text="✎" FontSize="22" Margin="0,0,8,0" Foreground="{DynamicResource Icon.Primary}" VerticalAlignment="Center"/><TextBlock Text="신호 계획&#10;편집" LineHeight="16" VerticalAlignment="Center"/></StackPanel>
+                    </Button>
+                </StackPanel>
+                <StackPanel x:Name="SubLog" Orientation="Horizontal" Visibility="Collapsed">
+                    <Button Style="{StaticResource SubMenu}" Click="OnOpenAlerts" AutomationProperties.Name="상태 알림 이력">
+                        <StackPanel Orientation="Horizontal"><TextBlock Text="⚠" FontSize="22" Margin="0,0,8,0" Foreground="{DynamicResource Icon.Primary}" VerticalAlignment="Center"/><TextBlock Text="상태 알림&#10;이력" LineHeight="16" VerticalAlignment="Center"/></StackPanel>
+                    </Button>
+                </StackPanel>
+                <StackPanel x:Name="SubSet" Orientation="Horizontal" Visibility="Collapsed" VerticalAlignment="Center">
+                    <TextBlock Text="화면 테마" Style="{StaticResource Text.Base}" VerticalAlignment="Center" Margin="6,0,12,0"/>
+                    <Border Style="{StaticResource SegmentHost}">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton x:Name="ThemeDark" Content="다크" Style="{StaticResource Segment}" GroupName="theme" Click="OnThemeClick"/>
+                            <RadioButton x:Name="ThemeLight" Content="화이트" Style="{StaticResource Segment}" GroupName="theme" Click="OnThemeClick"/>
+                        </StackPanel>
+                    </Border>
+                    <TextBlock Text="다시 시작하면 적용됩니다" Style="{StaticResource Text.Caption}" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- 본문: 왼쪽 목록 + 지도 -->
+        <Grid Grid.Row="3" Background="{DynamicResource Bg.Window}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="290"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Background="{DynamicResource Bg.Surface}" Margin="10,10,8,10" CornerRadius="4">
+                <DockPanel Margin="8">
+                    <!-- 고른 교차로 · 그룹 -->
+                    <UniformGrid DockPanel.Dock="Top" Columns="2" Height="32">
+                        <Border Background="{DynamicResource Bg.Subtle}" CornerRadius="3,0,0,3">
+                            <TextBlock x:Name="SelItText" Style="{StaticResource Text.Base}" FontWeight="Bold" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center" TextDecorations="Underline"/>
+                        </Border>
+                        <Border Background="{DynamicResource Bg.Subtle}" CornerRadius="0,3,3,0" Margin="1,0,0,0">
+                            <TextBlock x:Name="SelGrpText" Style="{StaticResource Text.Base}" FontWeight="Bold" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center" TextDecorations="Underline"/>
+                        </Border>
+                    </UniformGrid>
+                    <TextBox x:Name="SearchBox" DockPanel.Dock="Top" Style="{StaticResource SearchBox}" Margin="0,10,0,6" TextChanged="OnSearchChanged"/>
+
+                    <!-- 상태 범례: 상태별 개수 -->
+                    <Border DockPanel.Dock="Bottom" Background="{DynamicResource Bg.Subtle}" CornerRadius="4" Padding="10,8" Margin="0,8,0,0">
+                        <UniformGrid x:Name="Legend" Columns="2"/>
+                    </Border>
+                    <TextBlock x:Name="CountText" DockPanel.Dock="Bottom" Style="{StaticResource Text.Caption}" Margin="2,6,0,0"/>
+
+                    <ListBox x:Name="ItList" BorderThickness="0" Background="{DynamicResource Bg.Input}" SelectionChanged="OnListSelect"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="Padding" Value="6,3"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ListBoxItem">
+                                            <Border x:Name="Bd" Background="Transparent" Padding="{TemplateBinding Padding}">
+                                                <ContentPresenter/>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Bg.Hover}"/>
+                                                </Trigger>
+                                                <Trigger Property="IsSelected" Value="True">
+                                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Bg.Selected}"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal">
+                                    <c:StatusPill Status="{Binding Status}" ShowLabel="False"/>
+                                    <TextBlock Style="{StaticResource Text.Base}" FontSize="13" Margin="8,0,0,0" VerticalAlignment="Center">
+                                        <Run Text="{Binding No, Mode=OneWay, StringFormat=0000}"/><Run Text=". "/><Run Text="{Binding Name, Mode=OneWay}"/>
+                                    </TextBlock>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+
+            <Grid Grid.Column="1" Margin="0,10,10,10">
+                <m:TileMapControl x:Name="Map" MinZoom="3" MaxZoom="6"/>
+                <Button HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,16,16" Style="{StaticResource Btn.Primary}"
+                        Content="교차로 상세" Click="OnOpenMonitor"/>
+                <StackPanel x:Name="ToastHost" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,16,70" Width="320"/>
+            </Grid>
+        </Grid>
+
+        <!-- 상태바: 서버 · 열린 창 · 시각 -->
+        <Border Grid.Row="4" Background="{DynamicResource Bg.Surface}" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Border.Divider}" Padding="10,0">
+            <DockPanel VerticalAlignment="Center">
+                <TextBlock x:Name="ClockText" DockPanel.Dock="Right" Style="{StaticResource Text.Base}" FontSize="13" Text="--:--:--"/>
+                <TextBlock x:Name="PollText" DockPanel.Dock="Right" Style="{StaticResource Text.Caption}" Margin="0,0,16,0" Text="폴링 1초"/>
+                <StackPanel Orientation="Horizontal">
+                    <Ellipse Width="8" Height="8" Fill="{DynamicResource State.Ok}" VerticalAlignment="Center"/>
+                    <TextBlock Text="서버" Style="{StaticResource Text.Base}" FontSize="13" Margin="6,0,14,0" VerticalAlignment="Center"/>
+                    <TextBlock Text="최근" Style="{StaticResource Text.Caption}" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                    <StackPanel x:Name="OpenWindows" Orientation="Horizontal"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+    </Grid>
+</w:WindowBase>
