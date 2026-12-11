@@ -1,4 +1,4 @@
-using SignalDesk.Domain;
+﻿using SignalDesk.Domain;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -10,7 +10,7 @@ namespace SignalDesk.Infrastructure
 {
     /// <summary>
     /// 신호제어 서버 흉내. 클라이언트와는 <see cref="IKeyValueStore"/> 로만 이야기한다.
-    ///   · 1초마다 교차로 상태를 it:status:{no} 에 쓴다
+    ///   · 1초마다 교차로 상태를 it:status:{no} 에, 링별 지금 이동류를 it:movement:{no} 에 쓴다
     ///   · cmd:queue 에 들어온 명령을 꺼내 0.2~0.7초 뒤 cmd:response:{session}:{seq} 에 답한다
     /// 실제 서버였다면 여기서 신호제어기와 통신한다.
     /// </summary>
@@ -52,6 +52,7 @@ namespace SignalDesk.Infrastructure
             while (!ct.IsCancellationRequested)
             {
                 List<(int no, string json)> writes;
+                List<(int no, string json)> moves;
                 lock (_gate)
                 {
                     foreach (var s in _state.Values)
@@ -60,9 +61,12 @@ namespace SignalDesk.Infrastructure
                         RandomEvent(s);
                     }
                     writes = _state.Values.Select(s => (s.No, JsonSerializer.Serialize(s))).ToList();
+                    moves = _state.Values.Select(s => (s.No, JsonSerializer.Serialize(MovementOf(s)))).ToList();
                 }
                 foreach (var (no, json) in writes)
                     await _store.SetAsync(Keys.Status(no), json);
+                foreach (var (no, json) in moves)
+                    await _store.SetAsync(Keys.Movement(no), json);
                 await _store.SetAsync(Keys.ServerTime, DateTime.Now.ToString("O"));
                 try { await Task.Delay(1000, ct); } catch (TaskCanceledException) { }
             }
@@ -75,6 +79,21 @@ namespace SignalDesk.Infrastructure
             int phaseLen = s.Cycle / 4;
             s.Phase = Math.Min(4, s.Elapsed / phaseLen + 1);
             s.PhaseRemain = phaseLen - s.Elapsed % phaseLen;
+        }
+
+        /// <summary>
+        /// 현시 → 링별 이동류. 4현시 기본형: ① 남북 직진 ② 남북 좌회전 ③ 동서 직진 ④ 동서 좌회전.
+        /// 홀수 번 교차로는 동서부터 시작해 이웃 교차로와 화살표가 다르게 보이게 한다. 점멸 · 소등 · 통신 불가면 이동류 없음.
+        /// </summary>
+        private static MovementPair MovementOf(StatusSnapshot s)
+        {
+            if (s.Status is IntersectionStatus.Flash or IntersectionStatus.Off or IntersectionStatus.CommLost)
+                return new MovementPair();
+            int idx = (Math.Max(1, s.Phase) - 1 + (s.No % 2) * 2) % 4;
+            bool left = idx % 2 == 1;
+            var a = new Movement(idx < 2 ? Approach.North : Approach.East, left);
+            var b = new Movement(idx < 2 ? Approach.South : Approach.West, left);
+            return new MovementPair { A = a.Code, B = b.Code };
         }
 
         /// <summary>가끔 이상 상태가 생기고, 정해진 시간 뒤 돌아온다. 1초짜리 튐도 일부러 섞는다.</summary>

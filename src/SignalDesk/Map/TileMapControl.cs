@@ -1,4 +1,4 @@
-using SignalDesk.Domain;
+﻿using SignalDesk.Domain;
 using SignalDesk.Theming;
 using System;
 using System.Collections.Generic;
@@ -21,22 +21,34 @@ namespace SignalDesk.Map
     /// 지도 라이브러리 없이 만든 타일 지도 컨트롤.
     ///
     /// 그리는 순서
-    ///   끌기·확대 → 화면에 보이는 타일 계산 → 없는 타일은 받아 오기(동시 최대 12개) → 메모리 캐시(최대 100장)
-    ///   → 캔버스에 배치 → 그 위에 교차로 마커 얹기
+    ///   끌기·확대 → 화면에 보이는 타일 계산 → 없는 타일은 받아 오기(동시 최대 12개) → 메모리 캐시(최대 256장)
+    ///   → 캔버스에 배치 → 그 위에 이동류 화살표 · 교차로 마커 얹기
+    ///
+    /// 줌
+    ///   · 연속 줌: 휠 한 칸 = 1레벨이지만 화면은 매 프레임 남은 거리의 18%씩 다가간다(CompositionTarget.Rendering).
+    ///     커서 아래 지점은 줌 내내 그 자리에 고정된다
+    ///   · 타일은 정수 레벨(floor)로 받고, 레벨 사이 배율은 타일을 늘려서 보여 준다
+    ///   · 새 레벨 타일이 오기 전에는 캐시에 남은 윗 레벨(최대 3단계) · 아랫 레벨 타일을 늘리거나 줄여 깔아 둔다.
+    ///     그래서 줌인·줌아웃 중에 빈 바탕이 드러나지 않는다
+    ///   · 마커와 이동류 화살표는 줌하는 동안에도 매 프레임 다시 놓아 지도와 함께 움직인다
     ///
     /// 지켜야 할 것
     ///   · 다시 그리기 요청이 몰려도(1초마다 마커 색 변경 + 타일 도착 + 끌기) 그리기는 한 번에 하나만 돈다.
     ///     그리는 중에 들어온 요청은 플래그 하나로 합쳐 끝난 뒤 한 번만 더 그린다
-    ///   · 일반↔위성을 바꿀 때는 새 타일이 올 때까지 옛 타일을 남겨 화면이 비었다 채워지지 않게 한다
+    ///   · 일반↔위성을 바꿀 때도 새 타일이 올 때까지 옛 타일을 남겨 화면이 비었다 채워지지 않게 한다
+    ///   · 타일 Image 는 매번 새로 만들지 않고 키별로 재사용한다(줌 중에는 매 프레임 그리므로)
     ///   · 중심은 도시 범위 밖으로 나가지 않는다
     /// </summary>
     public sealed class TileMapControl : Grid
     {
-        public const int MaxCachedTiles = 100;
+        public const int MaxCachedTiles = 256;   // 2560×1440 한 화면 ≈ 77장 + 대체용 윗·아랫 레벨
         private const int MaxConcurrentFetch = 12;
 
         private readonly Canvas _tiles = new() { ClipToBounds = true };
+        private readonly Canvas _arrows = new() { ClipToBounds = true, IsHitTestVisible = false };
         private readonly Canvas _markers = new() { ClipToBounds = true };
+        private readonly Dictionary<TileKey, Image> _shown = new();   // 지금 캔버스에 올라 있는 타일
+        private MovementLayer _movement;
         private readonly Border _hoverCard = new() { Visibility = Visibility.Collapsed, IsHitTestVisible = false };
         private readonly Ellipse _selRing = new() { Width = 28, Height = 28, StrokeThickness = 3, IsHitTestVisible = false, Visibility = Visibility.Collapsed };
         private readonly StackPanel _zoomPanel = new();
@@ -51,7 +63,12 @@ namespace SignalDesk.Map
 
         private IReadOnlyList<Intersection> _its = Array.Empty<Intersection>();
         private MapLayer _layer = MapLayer.Normal;
-        private int _zoom = 2;
+        private int _zoom = 2;                    // 타일을 받는 정수 레벨 = floor(_zoomFloat)
+        private double _zoomFloat = 2;            // 화면에 보이는 연속 줌
+        private double _zoomTarget = 2;           // 휠·버튼이 정한 목표
+        private Point _zoomAnchor;                // 줌 내내 고정할 화면 점
+        private bool _zooming;
+        private const double ZoomLerp = 0.18, ZoomEps = 0.004;
         private Point _center = new(0.5, 0.5);   // 정규화 좌표(0~1)
 
         private bool _isRendering, _pending2;
@@ -94,6 +111,7 @@ namespace SignalDesk.Map
             ClipToBounds = true;
             SetResourceReference(BackgroundProperty, "Bg.Subtle");
             Children.Add(_tiles);
+            Children.Add(_arrows);
             Children.Add(_markers);
             _selRing.Stroke = Brushes.White;
             _selRing.Effect = new DropShadowEffect { BlurRadius = 6, ShadowDepth = 0, Opacity = 0.8 };
@@ -114,7 +132,7 @@ namespace SignalDesk.Map
         public void SetIntersections(IReadOnlyList<Intersection> its)
         {
             _its = its;
-            _zoom = Math.Clamp(_zoom, MinZoom, MaxZoom);
+            SetZoomNow(_zoomFloat);
             _source = new ProceduralTileSource(its,
                 ThemeManager.Color("Map.Land"), ThemeManager.Color("Map.Block"), ThemeManager.Color("Map.Road"),
                 ThemeManager.Color("Map.Water"), ThemeManager.Color("Map.Park"));
@@ -130,7 +148,7 @@ namespace SignalDesk.Map
 
         public void CenterOn(Intersection it, int? zoom = null)
         {
-            if (zoom.HasValue) _zoom = Math.Clamp(zoom.Value, MinZoom, MaxZoom);
+            if (zoom.HasValue) SetZoomNow(zoom.Value);
             _center = new Point(it.X, it.Y);
             ClampCenter();
             RequestRender();
@@ -159,40 +177,87 @@ namespace SignalDesk.Map
             finally { _isRendering = false; }
         }
 
-        private double WorldPx => ProceduralTileSource.TileSize * Math.Pow(2, _zoom);
+        private static double WorldPxAt(double z) => ProceduralTileSource.TileSize * Math.Pow(2, z);
+        private double WorldPx => WorldPxAt(_zoomFloat);
 
         private Point ToScreen(double x, double y) =>
             new((x - _center.X) * WorldPx + ActualWidth / 2, (y - _center.Y) * WorldPx + ActualHeight / 2);
+
+        private void SetZoomNow(double z)
+        {
+            _zoomFloat = _zoomTarget = Math.Clamp(z, MinZoom, MaxZoom);
+            _zoom = (int)Math.Floor(_zoomFloat + 1e-6);
+        }
+
+        /// <summary>그릴 타일 한 장: 어느 레벨 타일을, 화면 어디에, 어느 층에.</summary>
+        private readonly record struct Placed(TileKey Key, BitmapSource Bmp, int Layer);
 
         private void DrawOnce()
         {
             if (_source == null || ActualWidth <= 0) return;
             double world = WorldPx;
-            int n = (int)Math.Pow(2, _zoom);
+            int z = _zoom, n = 1 << z;
+            double tile = ProceduralTileSource.TileSize * Math.Pow(2, _zoomFloat - z);   // 이 레벨 타일 한 장의 화면 크기
             double left = _center.X * world - ActualWidth / 2, top = _center.Y * world - ActualHeight / 2;
-            int tx0 = (int)Math.Floor(left / 256), ty0 = (int)Math.Floor(top / 256);
-            int tx1 = (int)Math.Floor((left + ActualWidth) / 256), ty1 = (int)Math.Floor((top + ActualHeight) / 256);
+            int tx0 = (int)Math.Floor(left / tile), ty0 = (int)Math.Floor(top / tile);
+            int tx1 = (int)Math.Floor((left + ActualWidth) / tile), ty1 = (int)Math.Floor((top + ActualHeight) / tile);
 
-            _tiles.Children.Clear();
             var other = _layer == MapLayer.Normal ? MapLayer.Satellite : MapLayer.Normal;
+            var want = new Dictionary<TileKey, Placed>();
+            void Add(TileKey k, BitmapSource b, int layer) { if (!want.ContainsKey(k)) want[k] = new Placed(k, b, layer); }
+
             for (int ty = ty0; ty <= ty1; ty++)
             for (int tx = tx0; tx <= tx1; tx++)
             {
                 if (tx < 0 || ty < 0 || tx >= n || ty >= n) continue;
-                var key = new TileKey(_layer, _zoom, tx, ty);
-                BitmapSource bmp = TryCache(key);
-                if (bmp == null)
+                var key = new TileKey(_layer, z, tx, ty);
+                var bmp = TryCache(key);
+                if (bmp != null) { Add(key, bmp, 3); continue; }
+                _ = FetchAsync(key);
+
+                // 아직 없는 자리 — 캐시에 남은 것으로 메운다. 정확한 타일이 오면 그 위를 덮는다
+                // ① 아랫 레벨(더 자세한) 타일 네 장: 줌아웃 직후
+                if (z + 1 <= MaxZoom)
+                    for (int dy = 0; dy < 2; dy++)
+                    for (int dx = 0; dx < 2; dx++)
+                    {
+                        var ck = new TileKey(_layer, z + 1, tx * 2 + dx, ty * 2 + dy);
+                        var cb = TryCache(ck);
+                        if (cb != null) Add(ck, cb, 2);
+                    }
+                // ② 다른 바탕(일반↔위성 전환 중)의 같은 타일
+                var ok = key with { Layer = other };
+                var ob = TryCache(ok);
+                if (ob != null) Add(ok, ob, 1);
+                // ③ 윗 레벨(덜 자세한) 타일을 늘려서: 줌인 직후. 세 단계까지 올라가 본다
+                for (int d = 1; d <= 3 && z - d >= 0; d++)
                 {
-                    _ = FetchAsync(key);
-                    bmp = TryCache(key with { Layer = other });   // 바탕 전환 중: 옛 타일을 남겨 둔다
+                    var pk = new TileKey(_layer, z - d, tx >> d, ty >> d);
+                    var pb = TryCache(pk);
+                    if (pb != null) { Add(pk, pb, 0); break; }
                 }
-                if (bmp == null) continue;
-                var img = new Image { Source = bmp, Width = 256, Height = 256 };
-                RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.NearestNeighbor);
-                // 정수 픽셀에 놓아야 타일 사이에 가는 틈이 생기지 않는다
-                Canvas.SetLeft(img, Math.Round(tx * 256 - left));
-                Canvas.SetTop(img, Math.Round(ty * 256 - top));
-                _tiles.Children.Add(img);
+            }
+
+            // 화면에 올리기 — 같은 키의 Image 는 재사용하고, 이번에 안 쓰는 것만 뗀다
+            foreach (var k in new List<TileKey>(_shown.Keys))
+                if (!want.ContainsKey(k)) { _tiles.Children.Remove(_shown[k]); _shown.Remove(k); }
+            foreach (var pl in want.Values)
+            {
+                if (!_shown.TryGetValue(pl.Key, out var img))
+                {
+                    img = new Image { Source = pl.Bmp, Stretch = Stretch.Fill };
+                    RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.Linear);
+                    _shown[pl.Key] = img;
+                    _tiles.Children.Add(img);
+                }
+                img.Source = pl.Bmp;
+                double size = ProceduralTileSource.TileSize * Math.Pow(2, _zoomFloat - pl.Key.Z);
+                // 양 끝을 따로 반올림해야 이웃 타일과 틈도 겹침도 없다
+                double x0 = Math.Round(pl.Key.X * size - left), x1 = Math.Round((pl.Key.X + 1) * size - left);
+                double y0 = Math.Round(pl.Key.Y * size - top), y1 = Math.Round((pl.Key.Y + 1) * size - top);
+                Canvas.SetLeft(img, x0); Canvas.SetTop(img, y0);
+                img.Width = x1 - x0; img.Height = y1 - y0;
+                Panel.SetZIndex(img, pl.Layer);
             }
 
             foreach (var it in _its)
@@ -209,6 +274,7 @@ namespace SignalDesk.Map
                 }
             }
             if (SelectedNo == 0) _selRing.Visibility = Visibility.Collapsed;
+            LayoutArrows();
         }
 
         private BitmapSource TryCache(TileKey key)
@@ -241,6 +307,44 @@ namespace SignalDesk.Map
                 RequestRender();
             }
             finally { _pending.Remove(key); }
+        }
+
+        #endregion
+
+        #region 이동류 화살표
+
+        /// <summary>이동류 표시를 켠다. 1초마다 화면에 보이는 교차로의 이동류를 저장소에서 읽어 그린다.</summary>
+        public void EnableMovement(Infrastructure.IKeyValueStore store)
+        {
+            _movement = new MovementLayer(_arrows, store, VisibleIntersections, () => !_zooming && _zoomFloat >= MovementLayer.MinZoom - 1e-6, LayoutArrows);
+            _movement.Start();
+        }
+
+        /// <summary>지금 화면 안에 있고 필터로 숨기지 않은 교차로(뷰포트 컬링).</summary>
+        private IReadOnlyList<Intersection> VisibleIntersections()
+        {
+            var list = new List<Intersection>();
+            foreach (var it in _its)
+            {
+                if (!_markerByNo.TryGetValue(it.No, out var m) || m.Visibility != Visibility.Visible) continue;
+                var p = ToScreen(it.X, it.Y);
+                if (p.X < -40 || p.Y < -40 || p.X > ActualWidth + 40 || p.Y > ActualHeight + 40) continue;
+                list.Add(it);
+            }
+            return list;
+        }
+
+        private void LayoutArrows()
+        {
+            if (_movement == null) return;
+            bool show = _zoomFloat >= MovementLayer.MinZoom - 1e-6;   // 줌 중에도 보인다 — 매 프레임 다시 놓는다
+            _arrows.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (!show) return;
+            _movement.Layout(it =>
+            {
+                if (!_markerByNo.TryGetValue(it.No, out var m) || m.Visibility != Visibility.Visible) return null;
+                return ToScreen(it.X, it.Y);
+            }, _zoomFloat, _its, _source.Network);
         }
 
         #endregion
@@ -322,23 +426,44 @@ namespace SignalDesk.Map
 
         private void OnWheel(object sender, MouseWheelEventArgs e)
         {
-            int z = Math.Clamp(_zoom + (e.Delta > 0 ? 1 : -1), MinZoom, MaxZoom);
-            if (z == _zoom) return;
-            // 마우스 아래 지점이 확대 후에도 그 자리에 있게
-            var m = e.GetPosition(this);
-            double wx = _center.X + (m.X - ActualWidth / 2) / WorldPx;
-            double wy = _center.Y + (m.Y - ActualHeight / 2) / WorldPx;
-            _zoom = z;
-            _center = new Point(wx - (m.X - ActualWidth / 2) / WorldPx, wy - (m.Y - ActualHeight / 2) / WorldPx);
-            ClampCenter();
-            RequestRender();
+            ZoomTo(Math.Round(_zoomTarget) + (e.Delta > 0 ? 1 : -1), e.GetPosition(this));
         }
 
-        private void ZoomBy(int d)
+        private void ZoomBy(int d) => ZoomTo(Math.Round(_zoomTarget) + d, new Point(ActualWidth / 2, ActualHeight / 2));
+
+        /// <summary>목표 줌만 정하고, 실제 변화는 매 프레임 조금씩(OnZoomFrame).</summary>
+        private void ZoomTo(double target, Point anchor)
         {
-            _zoom = Math.Clamp(_zoom + d, MinZoom, MaxZoom);
+            target = Math.Clamp(target, MinZoom, MaxZoom);
+            if (Math.Abs(target - _zoomTarget) < 1e-6 && !_zooming) return;
+            _zoomTarget = target;
+            _zoomAnchor = anchor;
+            _hoverCard.Visibility = Visibility.Collapsed;
+            if (_zooming) return;
+            _zooming = true;
+            CompositionTarget.Rendering += OnZoomFrame;
+        }
+
+        private void OnZoomFrame(object sender, EventArgs e)
+        {
+            double prev = _zoomFloat, diff = _zoomTarget - prev;
+            double next = Math.Abs(diff) <= ZoomEps ? _zoomTarget : prev + diff * ZoomLerp;
+
+            // 앵커 아래의 지도 점이 줌 뒤에도 같은 화면 점에 오도록 중심을 옮긴다
+            double ax = _zoomAnchor.X - ActualWidth / 2, ay = _zoomAnchor.Y - ActualHeight / 2;
+            double wx = _center.X + ax / WorldPxAt(prev), wy = _center.Y + ay / WorldPxAt(prev);
+            _zoomFloat = next;
+            _zoom = (int)Math.Floor(next + 1e-6);
+            _center = new Point(wx - ax / WorldPxAt(next), wy - ay / WorldPxAt(next));
             ClampCenter();
-            RequestRender();
+            DrawOnce();
+
+            if (next == _zoomTarget)
+            {
+                CompositionTarget.Rendering -= OnZoomFrame;
+                _zooming = false;
+                RequestRender();   // 정착 — 화살표 다시 보이기
+            }
         }
 
         /// <summary>중심을 도시 범위 안으로 묶는다.</summary>
@@ -359,7 +484,7 @@ namespace SignalDesk.Map
             _zoomPanel.Margin = new Thickness(16);
             _zoomPanel.Children.Add(MapButton("＋", "확대", () => ZoomBy(1)));
             _zoomPanel.Children.Add(MapButton("－", "축소", () => ZoomBy(-1)));
-            _zoomPanel.Children.Add(MapButton("◎", "도시 전체", () => { _zoom = MinZoom; _center = new Point(0.5, 0.5); RequestRender(); }));
+            _zoomPanel.Children.Add(MapButton("◎", "도시 전체", () => { _center = new Point(0.5, 0.5); ZoomTo(MinZoom, new Point(ActualWidth / 2, ActualHeight / 2)); }));
             Children.Add(_zoomPanel);
         }
 

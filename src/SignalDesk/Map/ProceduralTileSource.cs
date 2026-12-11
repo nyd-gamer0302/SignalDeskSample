@@ -1,4 +1,4 @@
-using SignalDesk.Domain;
+﻿using SignalDesk.Domain;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -25,27 +25,13 @@ namespace SignalDesk.Map
         private readonly (Point a, Point b, double w)[] _roads;
         private readonly Color _land, _block, _road, _water, _park;
         private readonly Random _latency = new();
+        public RoadNetwork Network { get; }
 
         public ProceduralTileSource(IReadOnlyList<Intersection> its, Color land, Color block, Color road, Color water, Color park)
         {
             _land = land; _block = block; _road = road; _water = water; _park = park;
-            var segs = new List<(Point, Point, double)>();
-            // 같은 행끼리, 같은 열끼리 잇는다(SeedData 가 8×6 격자로 놓았다)
-            foreach (var row in its.GroupBy(i => (int)(i.Y * 6)))
-            {
-                var pts = row.OrderBy(i => i.X).Select(i => new Point(i.X, i.Y)).ToList();
-                pts.Insert(0, new Point(0, pts[0].Y));
-                pts.Add(new Point(1, pts[^1].Y));
-                for (int k = 0; k + 1 < pts.Count; k++) segs.Add((pts[k], pts[k + 1], row.Key % 2 == 0 ? 0.006 : 0.0045));
-            }
-            foreach (var col in its.GroupBy(i => (int)(i.X * 8)))
-            {
-                var pts = col.OrderBy(i => i.Y).Select(i => new Point(i.X, i.Y)).ToList();
-                pts.Insert(0, new Point(pts[0].X, 0));
-                pts.Add(new Point(pts[^1].X, 1));
-                for (int k = 0; k + 1 < pts.Count; k++) segs.Add((pts[k], pts[k + 1], col.Key % 3 == 0 ? 0.006 : 0.0045));
-            }
-            _roads = segs.ToArray();
+            Network = new RoadNetwork(its);   // 화살표 배치도 같은 도로망을 쓴다
+            _roads = Network.Segments.Select(r => (r.A, r.B, r.Width)).ToArray();
         }
 
         public async Task<BitmapSource> GetTileAsync(MapLayer layer, int zoom, int tx, int ty, CancellationToken ct)
@@ -62,7 +48,7 @@ namespace SignalDesk.Map
             var px = new byte[TileSize * TileSize * 4];
             double pxWorld = 1.0 / world;   // 화면 1px 이 정규화 좌표에서 얼마인지
             // 도로 반폭(px): 확대할수록 조금씩만 굵어진다(실제 지도처럼 줌에 비례해 커지면 화면을 덮는다)
-            double halfPx = 4 + 1.5 * Math.Max(0, zoom - 2);
+            double halfPx = RoadNetwork.HalfWidthPx(zoom, 1);
 
             for (int y = 0; y < TileSize; y++)
             {

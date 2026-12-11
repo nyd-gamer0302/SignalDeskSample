@@ -47,6 +47,7 @@ namespace SignalDesk.Views
 
             ItList.ItemsSource = _its;
             Map.SetIntersections(_its);
+            Map.EnableMovement(App.Store);
             Map.MarkerClicked += it => Select(it, centerMap: false);
             UpdateCounts();
             Select(_its[19], centerMap: true);

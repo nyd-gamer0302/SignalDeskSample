@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading.Tasks;
@@ -82,6 +82,7 @@ namespace SignalDesk.Infrastructure
         public const string ServerTime = "server:time";
         public const string CommandQueue = "cmd:queue";
         public static string Status(int no) => $"it:status:{no}";
+        public static string Movement(int no) => $"it:movement:{no}";   // 링별 지금 이동류
         public static string Response(string sessionId) => $"cmd:response:{sessionId}";
     }
 }
